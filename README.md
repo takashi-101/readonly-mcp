@@ -11,6 +11,7 @@ MCPは共通規格であるがゆえに、1度突破されるとツールを跨�
 - 読み取り専用です。書き込み・削除・外部への通信の機能はありません。
 - 読んだ記録（いつ・どの道具で・どのファイルの何行目か）を `logs/access_log.jsonl` に残します。
 - Pythonの標準機能だけで動きます。追加のインストールが不要なので、インターネットにつながらない端末（閉域）にも、ファイルを運ぶだけで持ち込めます。
+- 同じ道具を持つ Go 版（`go/`）もあります。stdio に加えて HTTP（Streamable HTTP）で待ち受けられ、コンテナで動かせます。詳しくは下の「Go 版（HTTP・コンテナ対応）」を見てください。
 
 ## できること
 
@@ -57,11 +58,77 @@ Windowsで `python` と打つと、Pythonではなく Microsoft Store の案内�
 
 時刻は協定世界時（UTC）です。日本時間は9時間足してください。
 
+## Go 版（HTTP・コンテナ対応）
+
+`go/` に、Python 版と同じ3つの道具・同じ制限・同じ記録形式を Go で書き直した版があります。Go の標準ライブラリだけで書いており、外部のパッケージは使っていません。1つの実行ファイルにまとまるので、Python の入っていない端末やコンテナにもそのまま置けます。
+
+### Python 版から足したこと
+
+| 項目 | 内容 |
+|---|---|
+| HTTP で待ち受け | MCP の Streamable HTTP（`POST /mcp` に JSON で答える）。通知には `202`、`GET` と `DELETE` には `405` を返す |
+| 認証 | 環境変数 `READONLY_MCP_TOKEN` を入れると `Authorization: Bearer` を求める（比較は定数時間） |
+| 接続元の制限 | `Origin` 付きの要求は `--allow-origin` で許可したものだけ通す（DNSリバインディング対策。MCP仕様の求め） |
+| 入力の制限 | 本文1MBまで、`Content-Type: application/json` のみ、未対応の `MCP-Protocol-Version` は `400` |
+| 運用 | `GET /healthz`、要求ごとの `X-Request-Id`、構造化ログ（JSON・`log/slog`）、読み書きのタイムアウト、停止合図（SIGTERM）で処理中の要求を待ってから終了 |
+| 同時実行 | 複数の要求を同時に処理。記録ファイルへの書き込みは排他し、行が混ざらない |
+| リンク対策 | シンボリックリンクの先が文書フォルダの外なら、読み取りも一覧も拒否 |
+| コンテナ | `go/Dockerfile`（distroless・root 以外で実行）。環境変数 `PORT` があれば `0.0.0.0:$PORT` で待ち受ける（Cloud Run などの形） |
+
+### 使い方
+
+```
+cd go
+go build -o readonly-mcp ./cmd/readonly-mcp
+
+# stdio（Claude Desktop などから起動）
+./readonly-mcp --root ../docs
+
+# HTTP（ローカルで確認）
+READONLY_MCP_TOKEN=change-me ./readonly-mcp --root ../docs --http 127.0.0.1:8080
+curl -s -H 'Authorization: Bearer change-me' -H 'Content-Type: application/json' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_documents","arguments":{}}}' \
+  http://127.0.0.1:8080/mcp
+
+# コンテナ
+docker build -t readonly-mcp ./go
+docker run --rm -p 8080:8080 -e READONLY_MCP_TOKEN=change-me -v "$PWD/docs:/docs:ro" readonly-mcp
+```
+
+記録ファイルは、省略すると実行した場所の `logs/access_log.jsonl` に残ります。`--log -` で記録しません（コンテナでは構造化ログを使う想定）。
+
+### 構成
+
+```
+go/
+├── cmd/readonly-mcp/      起動・設定・グレースフルシャットダウン
+└── internal/
+    ├── docs/              文書フォルダの読み取り（外に出ない確認・一覧・検索・指定行）
+    ├── mcp/               JSON-RPC 2.0 の振り分けと3つの道具、記録（JSON Lines）
+    └── transport/         stdio と HTTP（認証・接続元の制限・ログ）
+```
+
+### 動作確認
+
+```
+cd go
+go vet ./...
+go test -race -cover ./...
+```
+
+テーブル駆動のテストで、フォルダ外・シンボリックリンク経由の拒否、2MB超・対象外の拡張子の拒否、行数の上限、JSON-RPC の誤りコード、HTTP の認証・接続元・本文の上限、同時に50件呼んだときの記録の整合を確かめます（`-race` でデータ競合も検出）。GitHub Actions では、あわせてコンテナを作って起動し、HTTP で道具を呼べること・トークンなしが `401` になること・停止合図で正常終了することを確かめています。
+
+確認した環境（2026年12月）:
+
+- Linux（Go 1.24）: 上のテストがすべて合格。カバレッジは `docs` 86.9%、`mcp` 83.6%、`transport` 95.4%
+- 公式の MCP Python SDK（2.3.0）のクライアントから、stdio と HTTP（Streamable HTTP）の両方で接続し、初期化・道具の一覧・検索ができることを確認
+
 ## 限界
 
 - PDFやWordは読めません。テキストに変換してから入れてください。
 - 意味の近さで探す機能（ベクトル検索）はありません。語句の一致だけで探します。
-- 通信方式は標準入出力（同じ端末の中でのやり取り）だけです。
+- Python 版の通信方式は標準入出力（同じ端末の中でのやり取り）だけです。HTTP で使うときは Go 版を使います。
+- Go 版の HTTP は、要求に JSON で答える形だけです。サーバーから通知を押し出す仕組み（SSE）とセッション管理は持ちません（読み取り専用で状態を持たないため）。
 
 ## 根拠（学習）
 

@@ -15,3 +15,38 @@ jobs:
           python-version: ${{ matrix.python-version }}
       - name: Tests
         run: python test_client.py
+
+  go:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: go
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+      - name: gofmt
+        run: test -z "$(gofmt -l .)"
+      - name: go vet
+        run: go vet ./...
+      - name: go test (race)
+        run: go test -race -count=1 -cover ./...
+
+  container:
+    runs-on: ubuntu-latest
+    needs: go
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build image
+        run: docker build -t readonly-mcp-go ./go
+      - name: Smoke test (HTTP)
+        run: |
+          docker run -d --name rmcp -p 8080:8080 -e READONLY_MCP_TOKEN=ci-token -v "$PWD/docs:/docs:ro" readonly-mcp-go
+          for i in $(seq 1 20); do curl -sf localhost:8080/healthz && break; sleep 0.5; done
+          curl -sf -H 'Authorization: Bearer ci-token' -H 'Content-Type: application/json' \
+            -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_documents","arguments":{}}}' \
+            localhost:8080/mcp | grep -q 'sample.md'
+          test "$(curl -s -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' -d '{}' localhost:8080/mcp)" = 401
+          docker stop -t 10 rmcp
+          test "$(docker inspect rmcp --format '{{.State.ExitCode}}')" = 0
