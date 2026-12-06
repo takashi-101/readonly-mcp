@@ -9,9 +9,13 @@ MCPは共通規格であるがゆえに、1度突破されるとツールを跨�
 指定したフォルダの文書だけを、AIが「一覧を見る」「語句で探す」「必要な行だけ読む」ことができるMCPサーバー（AIと外部の道具をつなぐ共通の仕組みの、道具側）です。
 
 - 読み取り専用です。書き込み・削除・外部への通信の機能はありません。
-- 読んだ記録（いつ・どの道具で・どのファイルの何行目か）を `logs/access_log.jsonl` に残します。
-- Pythonの標準機能だけで動きます。追加のインストールが不要なので、インターネットにつながらない端末（閉域）にも、ファイルを運ぶだけで持ち込めます。
-- 同じ道具を持つ Go 版（`go/`）もあります。stdio に加えて HTTP（Streamable HTTP）で待ち受けられ、コンテナで動かせます。詳しくは下の「Go 版（HTTP・コンテナ対応）」を見てください。
+- 読んだ記録（いつ・どの道具で・どのファイルの何行目か）を JSON Lines で残します。
+- 同じ道具を、2つの実装で用意しています。
+
+| 実装 | 通信方式 | 向いている使い方 |
+|---|---|---|
+| **Go 版**（`go/`） | stdio と HTTP（Streamable HTTP） | サーバーとして動かす。トークン認証・接続元の制限・構造化ログ・グレースフルシャットダウン・コンテナ（Cloud Run などの形）に対応 |
+| Python 版（`readonly_mcp_server.py`） | stdio | Python の標準機能だけで動く。閉域の端末にファイルを運ぶだけで持ち込める |
 
 ## できること
 
@@ -22,41 +26,6 @@ MCPは共通規格であるがゆえに、1度突破されるとツールを跨�
 | `read_document` | 指定した行だけを行番号付きで返す（1回400行まで） |
 
 文書フォルダの外のファイル、2MBを超えるファイル、上の3種類以外のファイルは読めません。
-
-## 動作確認
-
-```
-python test_client.py
-```
-
-9項目（初期化、道具の一覧、一覧・検索・指定行の読み取り、フォルダ外の拒否、書き込みの道具がないこと、ping、記録が残ること）を確かめます。
-
-確認した環境（2026年10月）:
-
-- Linux（Python 3.12）: 9/9。あわせて、公式のMCP Python SDK（2.3.0）のクライアントから接続し、初期化・道具の一覧・読み取りができることを確認
-- Windows（Python 3.14）: 9/9
-
-Windowsで `python` と打つと、Pythonではなく Microsoft Store の案内が開いて何も起きない場合があります。Windowsに最初から入っている仮の python.exe（アプリ実行エイリアス）が先に呼ばれるためです。そのときは、次のどちらかで動きます。
-
-- Windowsの「設定」→「アプリ」→「アプリの詳細設定」→「アプリ実行エイリアス」で、「アプリ インストーラー python.exe」と「python3.exe」をオフにする
-- `python` の代わりに、インストールしたPythonの場所をそのまま書いて実行する（例: `C:\Users\<ユーザー名>\AppData\Local\Python\bin\python.exe test_client.py`）
-
-## Claude Desktop（Windows）で使う
-
-1. このフォルダを `C:\Users\<ユーザー名>\work\readonly-mcp` に置きます。
-2. 読ませたい文書を `docs` フォルダに入れます。公開して問題のない文書だけにしてください。
-3. `%APPDATA%\Claude\claude_desktop_config.json` に、`claude_desktop_config.example.json` の内容を書き足し、パスを自分の置き場所に合わせます。
-4. Claude Desktop を再起動します。
-
-設定例は `"command": "python"` で起動します。上の「動作確認」で `python` がそのまま動かなかった場合は、Claude Desktop からも起動しない可能性が高いです。アプリ実行エイリアスをオフにするか、`"command"` にPythonの場所をそのまま書いてください（JSONの中では `\` を `\\` と2つ重ねて書きます）。
-
-## 記録の例
-
-```
-{"time_utc": "2026-10-20T23:47:02+00:00", "tool": "read_document", "path": "sample.md", "start_line": 6, "end_line": 7}
-```
-
-時刻は協定世界時（UTC）です。日本時間は9時間足してください。
 
 ## Go 版（HTTP・コンテナ対応）
 
@@ -122,6 +91,41 @@ go test -race -cover ./...
 
 - Linux（Go 1.24）: 上のテストがすべて合格。カバレッジは `docs` 86.9%、`mcp` 83.6%、`transport` 95.4%
 - 公式の MCP Python SDK（2.3.0）のクライアントから、stdio と HTTP（Streamable HTTP）の両方で接続し、初期化・道具の一覧・検索ができることを確認
+
+## Python 版の動作確認
+
+```
+python test_client.py
+```
+
+9項目（初期化、道具の一覧、一覧・検索・指定行の読み取り、フォルダ外の拒否、書き込みの道具がないこと、ping、記録が残ること）を確かめます。
+
+確認した環境（2026年10月）:
+
+- Linux（Python 3.12）: 9/9。あわせて、公式のMCP Python SDK（2.3.0）のクライアントから接続し、初期化・道具の一覧・読み取りができることを確認
+- Windows（Python 3.14）: 9/9
+
+Windowsで `python` と打つと、Pythonではなく Microsoft Store の案内が開いて何も起きない場合があります。Windowsに最初から入っている仮の python.exe（アプリ実行エイリアス）が先に呼ばれるためです。そのときは、次のどちらかで動きます。
+
+- Windowsの「設定」→「アプリ」→「アプリの詳細設定」→「アプリ実行エイリアス」で、「アプリ インストーラー python.exe」と「python3.exe」をオフにする
+- `python` の代わりに、インストールしたPythonの場所をそのまま書いて実行する（例: `C:\Users\<ユーザー名>\AppData\Local\Python\bin\python.exe test_client.py`）
+
+## Python 版を Claude Desktop（Windows）で使う
+
+1. このフォルダを `C:\Users\<ユーザー名>\work\readonly-mcp` に置きます。
+2. 読ませたい文書を `docs` フォルダに入れます。公開して問題のない文書だけにしてください。
+3. `%APPDATA%\Claude\claude_desktop_config.json` に、`claude_desktop_config.example.json` の内容を書き足し、パスを自分の置き場所に合わせます。
+4. Claude Desktop を再起動します。
+
+設定例は `"command": "python"` で起動します。上の「動作確認」で `python` がそのまま動かなかった場合は、Claude Desktop からも起動しない可能性が高いです。アプリ実行エイリアスをオフにするか、`"command"` にPythonの場所をそのまま書いてください（JSONの中では `\` を `\\` と2つ重ねて書きます）。
+
+## 記録の例
+
+```
+{"time_utc": "2026-10-20T23:47:02+00:00", "tool": "read_document", "path": "sample.md", "start_line": 6, "end_line": 7}
+```
+
+時刻は協定世界時（UTC）です。日本時間は9時間足してください。
 
 ## 限界
 
